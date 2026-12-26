@@ -47,8 +47,9 @@ jobs:
           fi
           echo "clock before the tests: $(date -u '+%Y-%m-%d %H:%M:%S') UTC"
           echo "== control: verify ca.pem as a trust anchor at this clock"
-          /tmp/verifyca common/utils/uaa/test/ca.pem
-          echo "control exit: $?"
+          crc=0
+          /tmp/verifyca common/utils/uaa/test/ca.pem || crc=$?
+          echo "control exit: $crc"
           echo "== go test"
           GOPROXY=off GOFLAGS=-mod=readonly go test -count=1 -v ./common/utils/uaa/... 2>&1 | tee /tmp/out.txt
           rc=${PIPESTATUS[0]}
