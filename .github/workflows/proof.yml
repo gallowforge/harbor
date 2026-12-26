@@ -1,0 +1,57 @@
+name: proof
+on:
+  push:
+    branches: [proof-uaa-ca-expiry]
+permissions:
+  contents: read
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        at: [now, "2027-09-21 12:00:00", "2027-09-23 12:00:00", "2040-01-01 12:00:00"]
+    env:
+      AT: ${{ matrix.at }}
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache: false
+      - name: download and compile with the real clock
+        run: |
+          go version
+          (cd proof && go build -o /tmp/verifyca verifyca.go)
+          cd src
+          go test -count=1 -run '^$' ./common/utils/uaa/...
+      - name: certificate
+        run: |
+          openssl x509 -in src/common/utils/uaa/test/ca.pem -noout -subject -issuer -dates
+          sha256sum src/common/utils/uaa/test/ca.pem src/controller/config/test/ca.crt
+      - name: tests with the clock at ${{ matrix.at }}
+        run: |
+          cd src
+          if [ "$AT" != now ]; then
+            REAL0=$(date +%s)
+            sudo timedatectl set-ntp false || true
+            sudo date -u -s "$AT" >/dev/null
+            FAKE0=$(date +%s)
+            restore() {
+              sudo date -u -s "@$(( REAL0 + $(date +%s) - FAKE0 ))" >/dev/null
+              sudo timedatectl set-ntp true || true
+              echo "clock restored: $(date -u '+%Y-%m-%d %H:%M:%S') UTC"
+            }
+            trap restore EXIT
+          fi
+          echo "clock before the tests: $(date -u '+%Y-%m-%d %H:%M:%S') UTC"
+          echo "== control: verify ca.pem as a trust anchor at this clock"
+          /tmp/verifyca common/utils/uaa/test/ca.pem
+          echo "control exit: $?"
+          echo "== go test"
+          GOPROXY=off GOFLAGS=-mod=readonly go test -count=1 -v ./common/utils/uaa/... 2>&1 | tee /tmp/out.txt
+          rc=${PIPESTATUS[0]}
+          echo "clock after the tests: $(date -u '+%Y-%m-%d %H:%M:%S') UTC"
+          echo "passed: $(grep -c '^--- PASS' /tmp/out.txt)  failed: $(grep -c '^--- FAIL' /tmp/out.txt)  go test exit: $rc"
+          exit $rc
